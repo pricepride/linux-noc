@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>00 리눅스 서버 — 실시간 통합 관제 콘솔 (NOC)</title>
+  <style>
+    :root {
+      --bg-0: #0b0f17;
+      --bg-1: #111827;
+      --bg-2: #161f30;
+      --bg-3: #1e293b;
+      --border: #263348;
+      --border-strong: #334155;
+      --text-0: #f8fafc;
+      --text-1: #cbd5e1;
+      --text-2: #94a3b8;
+      --text-3: #64748b;
+      --accent: #38bdf8;
+      --accent-dim: rgba(56, 189, 248, 0.14);
+      --green: #22c55e;
+      --green-dim: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-dim: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-dim: rgba(239, 68, 68, 0.15);
+      --purple: #a78bfa;
+      --purple-dim: rgba(167, 139, 250, 0.14);
+      --cyan: #06b6d4;
+      --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Pretendard", "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: var(--bg-0);
+      color: var(--text-0);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg-0); }
+    ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
+
+    .topbar {
+      position: sticky; top: 0; z-index: 40;
+      background: rgba(11, 15, 23, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .topbar-left, .topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+    .brand-icon {
+      width: 26px; height: 26px; border-radius: 6px;
+      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      display: grid; place-items: center; font-family: var(--mono); font-size: 12px; font-weight: 800; color: #fff;
+    }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; font-family: var(--mono);
+    }
+    .status-pill.online { background: var(--green-dim); color: var(--green); border: 1px solid rgba(34, 197, 94, 0.35); }
+    .status-pill.warn { background: var(--amber-dim); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.35); }
+    .status-pill.crit { background: var(--red-dim); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.4); }
+    .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.8s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+    .host-meta { display: flex; align-items: center; gap: 14px; color: var(--text-2); font-family: var(--mono); font-size: 11.5px; flex-wrap: wrap; }
+    .host-meta strong { color: var(--text-1); }
+
+    .btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      background: var(--bg-2); color: var(--text-1); border: 1px solid var(--border-strong);
+      border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: 500; cursor: pointer; transition: all 0.15s;
+    }
+    .btn:hover { background: var(--bg-3); color: var(--text-0); }
+    .btn-primary { background: rgba(14, 165, 233, 0.18); color: var(--accent); border-color: rgba(56, 189, 248, 0.4); }
+    .btn-live { color: var(--green); border-color: rgba(34, 197, 94, 0.4); background: var(--green-dim); font-family: var(--mono); font-size: 11px; }
+    .btn-live.paused { color: var(--amber); border-color: rgba(245, 158, 11, 0.4); background: var(--amber-dim); }
+    .btn-sm { padding: 3px 7px; font-size: 11px; border-radius: 4px; }
+    .btn-danger { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); }
+
+    .container { max-width: 1680px; margin: 0 auto; padding: 14px 18px 28px; display: flex; flex-direction: column; gap: 14px; }
+
+    .alert-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.12), rgba(239, 68, 68, 0.08));
+      border: 1px solid rgba(245, 158, 11, 0.32); border-radius: 8px; padding: 8px 14px; font-size: 12px;
+    }
+    .alert-strip.hidden { display: none; }
+    .alert-badge { background: var(--amber); color: #0b0f17; font-weight: 800; font-size: 10px; padding: 2px 6px; border-radius: 4px; font-family: var(--mono); }
+    .alert-badge.crit { background: var(--red); color: #fff; }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 1320px) { .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 720px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+    .card {
+      background: var(--bg-1); border: 1px solid var(--border); border-radius: 10px;
+      padding: 13px 14px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .card-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-title { font-size: 12px; font-weight: 600; color: var(--text-2); }
+    .card-subtitle { font-size: 11px; font-family: var(--mono); color: var(--text-3); }
+
+    .kpi-value-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+    .kpi-value { font-family: var(--mono); font-size: 22px; font-weight: 700; letter-spacing: -0.03em; }
+    .kpi-unit { font-size: 12px; color: var(--text-2); margin-left: 2px; }
+    .kpi-delta { font-family: var(--mono); font-size: 11px; font-weight: 600; }
+    .kpi-sub { font-size: 11px; color: var(--text-2); font-family: var(--mono); display: flex; justify-content: space-between; gap: 6px; }
+
+    .progress-bar { height: 5px; background: var(--bg-3); border-radius: 999px; overflow: hidden; }
+    .progress-fill { height: 100%; border-radius: 999px; transition: width 0.35s ease; }
+    .sparkline { width: 100%; height: 28px; display: block; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 1024px) { .grid-2 { grid-template-columns: 1fr; } }
+    .grid-3 { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 12px; }
+    @media (max-width: 1180px) { .grid-3 { grid-template-columns: 1fr; } }
+
+    .chart-wrap { position: relative; height: 195px; width: 100%; }
+    .chart-canvas { width: 100%; height: 100%; display: block; }
+    .legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--text-2); font-family: var(--mono); }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
+    .legend-item.muted { opacity: 0.35; text-decoration: line-through; }
+    .legend-dot { width: 8px; height: 8px; border-radius: 2px; }
+
+    .cores-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+    .core-tile { background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+    .core-head { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10.5px; color: var(--text-2); }
+
+    .mount-list { display: flex; flex-direction: column; gap: 10px; }
+    .mount-item { display: flex; flex-direction: column; gap: 4px; }
+    .mount-top, .mount-meta { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; }
+    .mount-meta { color: var(--text-3); font-size: 10.5px; }
+
+    .nic-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 11.5px; }
+    .nic-table th { text-align: left; color: var(--text-3); padding: 5px 6px; border-bottom: 1px solid var(--border); font-size: 10.5px; }
+    .nic-table td { padding: 6px; border-bottom: 1px solid rgba(38, 51, 72, 0.5); color: var(--text-1); }
+
+    .port-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+    .port-chip { font-family: var(--mono); font-size: 10.5px; padding: 3px 7px; border-radius: 5px; background: var(--bg-2); border: 1px solid var(--border); color: var(--text-1); }
+    .port-chip strong { color: var(--accent); }
+
+    .tabs-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    .tab-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab-btn { background: transparent; border: 1px solid transparent; color: var(--text-2); padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .tab-btn.active { background: var(--accent-dim); color: var(--accent); border-color: rgba(56, 189, 248, 0.35); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .input { background: var(--bg-2); border: 1px solid var(--border-strong); color: var(--text-0); border-radius: 6px; padding: 5px 10px; font-size: 12px; font-family: var(--mono); outline: none; }
+    .data-table-wrap { overflow-x: auto; max-height: 310px; overflow-y: auto; }
+    .data-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+    .data-table th { position: sticky; top: 0; background: var(--bg-1); text-align: left; padding: 8px 10px; color: var(--text-2); font-size: 11px; border-bottom: 1px solid var(--border-strong); }
+    .data-table td { padding: 7px 10px; border-bottom: 1px solid rgba(38, 51, 72, 0.5); color: var(--text-1); white-space: nowrap; }
+
+    .svc-badge { display: inline-flex; padding: 2px 7px; border-radius: 4px; font-size: 10.5px; font-weight: 700; }
+    .svc-active { background: var(--green-dim); color: var(--green); }
+    .svc-inactive { background: rgba(100, 116, 139, 0.2); color: var(--text-2); }
+    .svc-failed { background: var(--red-dim); color: var(--red); }
+
+    .log-box { background: #070a10; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; height: 280px; overflow-y: auto; font-family: var(--mono); font-size: 11.5px; }
+    .log-line { display: flex; gap: 10px; padding: 2px 0; border-bottom: 1px solid rgba(30, 41, 59, 0.35); }
+    .log-ts { color: var(--text-3); flex-shrink: 0; }
+    .log-unit { color: var(--accent); flex-shrink: 0; width: 110px; overflow: hidden; text-overflow: ellipsis; }
+    .log-lvl { flex-shrink: 0; width: 46px; text-align: center; border-radius: 3px; font-size: 10px; font-weight: 700; }
+    .lvl-INFO { background: rgba(56, 189, 248, 0.14); color: var(--accent); }
+    .lvl-WARN { background: var(--amber-dim); color: var(--amber); }
+    .lvl-ERROR { background: var(--red-dim); color: var(--red); }
+    .lvl-AUTH { background: var(--purple-dim); color: var(--purple); }
+
+    .terminal-box { background: #06090f; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; height: 290px; }
+    .terminal-output { flex: 1; padding: 10px 12px; overflow-y: auto; font-family: var(--mono); font-size: 12px; color: #e2e8f0; white-space: pre-wrap; }
+    .terminal-input-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #0d1320; border-top: 1px solid var(--border); font-family: var(--mono); }
+    .terminal-prompt { color: var(--green); font-weight: 700; }
+    .terminal-input { flex: 1; background: transparent; border: none; color: var(--text-0); font-family: var(--mono); font-size: 12px; outline: none; }
+    .quick-cmds { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+
+    .toast-wrap { position: fixed; bottom: 18px; right: 18px; z-index: 100; display: flex; flex-direction: column; gap: 8px; }
+    .toast { background: var(--bg-2); border: 1px solid var(--border-strong); border-left: 3px solid var(--accent); color: var(--text-0); padding: 9px 14px; border-radius: 6px; font-size: 12px; }
+    .toast.success { border-left-color: var(--green); }
+    .toast.warn { border-left-color: var(--amber); }
+    .text-green { color: var(--green); }
+    .text-amber { color: var(--amber); }
+    .text-red { color: var(--red); }
+    .text-accent { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="brand-icon">00</div>
+        <span id="hostTitle">00 리눅스 서버 관제 콘솔</span>
+      </div>
+      <span id="connStatus" class="status-pill online"><span class="pulse-dot"></span>LIVE</span>
+      <div class="host-meta">
+        <span>IP <strong id="metaIp">-</strong></span>
+        <span>OS <strong id="metaOs">-</strong></span>
+        <span>Kernel <strong id="metaKernel">-</strong></span>
+        <span>Uptime <strong id="metaUptime">-</strong></span>
+        <span>Load <strong id="metaLoad">-</strong></span>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="modeBadge" class="card-subtitle">모드 확인 중...</span>
+      <button id="liveToggleBtn" class="btn btn-live"><span class="pulse-dot"></span> LIVE 2s</button>
+      <button id="refreshNowBtn" class="btn">새로고침</button>
+      <button id="openTermBtn" class="btn btn-primary">진단 콘솔</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="alertStrip" class="alert-strip hidden">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span id="alertBadge" class="alert-badge">WARN</span>
+        <span id="alertText"></span>
+      </div>
+    </div>
+
+    <!-- KPI CARDS -->
+    <section class="kpi-grid">
+      <div class="card">
+        <div class="card-header"><span class="card-title">CPU 사용률</span><span class="card-subtitle" id="kpiCpuSpec">-</span></div>
+        <div class="kpi-value-row"><div class="kpi-value"><span id="kpiCpuVal">0.0</span><span class="kpi-unit">%</span></div><span class="kpi-delta" id="kpiCpuState">-</span></div>
+        <div class="progress-bar"><div id="kpiCpuBar" class="progress-fill" style="width:0%; background:var(--accent);"></div></div>
+        <div class="kpi-sub"><span id="kpiCpuBreakdown">usr - · sys - · io -</span></div>
+        <svg id="sparkCpu" class="sparkline" viewBox="0 0 180 28" preserveAspectRatio="none"></svg>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><span class="card-title">메모리 (RAM)</span><span class="card-subtitle" id="kpiMemTotal">-</span></div>
+        <div class="kpi-value-row"><div class="kpi-value"><span id="kpiMemVal">0.0</span><span class="kpi-unit">%</span></div><span class="kpi-delta text-accent" id="kpiMemUsed">-</span></div>
+        <div class="progress-bar"><div id="kpiMemBar" class="progress-fill" style="width:0%; background:var(--purple);"></div></div>
+        <div class="kpi-sub"><span id="kpiMemBreakdown">Cache - · Swap -</span></div>
+        <svg id="sparkMem" class="sparkline" viewBox="0 0 180 28" preserveAspectRatio="none"></svg>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><span class="card-title">디스크 I/O</span><span class="card-subtitle">실시간 처리량</span></div>
+        <div class="kpi-value-row"><div class="kpi-value"><span id="kpiDiskVal">0</span><span class="kpi-unit">MB/s</span></div><span class="kpi-delta" id="kpiDiskIops">0 IOPS</span></div>
+        <div class="progress-bar"><div id="kpiDiskBar" class="progress-fill" style="width:0%; background:var(--cyan);"></div></div>
+        <div class="kpi-sub"><span id="kpiDiskRW">R 0 · W 0 MB/s</span></div>
+        <svg id="sparkDisk" class="sparkline" viewBox="0 0 180 28" preserveAspectRatio="none"></svg>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><span class="card-title">네트워크 트래픽</span><span class="card-subtitle">실시간 대역폭</span></div>
+        <div class="kpi-value-row"><div class="kpi-value"><span id="kpiNetVal">0</span><span class="kpi-unit">Mbps</span></div><span class="kpi-delta text-green" id="kpiNetTcp">0 TCP</span></div>
+        <div class="progress-bar"><div id="kpiNetBar" class="progress-fill" style="width:0%; background:var(--green);"></div></div>
+        <div class="kpi-sub"><span id="kpiNetRxTx">RX 0 · TX 0 Mbps</span></div>
+        <svg id="sparkNet" class="sparkline" viewBox="0 0 180 28" preserveAspectRatio="none"></svg>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><span class="card-title">시스템 로드 / 태스크</span><span class="card-subtitle">1m / 5m / 15m</span></div>
+        <div class="kpi-value-row"><div class="kpi-value"><span id="kpiLoadVal">0.00</span></div><span class="kpi-delta" id="kpiTasksCount">0 tasks</span></div>
+        <div class="progress-bar"><div id="kpiLoadBar" class="progress-fill" style="width:0%; background:var(--green);"></div></div>
+        <div class="kpi-sub"><span id="kpiTasksDetail">Running 0</span></div>
+        <svg id="sparkLoad" class="sparkline" viewBox="0 0 180 28" preserveAspectRatio="none"></svg>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><span class="card-title">보안 &amp; 세션</span><span class="card-subtitle">방화벽 / 로그인</span></div>
+        <div class="kpi-value-row"><div class="kpi-value"><span id="kpiSshVal">0</span><span class="kpi-unit">세션</span></div><span class="kpi-delta text-green" id="kpiFwStatus">-</span></div>
+        <div class="progress-bar"><div class="progress-fill" style="width:100%; background:var(--green);"></div></div>
+        <div class="kpi-sub"><span>최종 갱신</span><span id="clockTime">--:--:--</span></div>
+      </div>
+    </section>
+
+    <!-- CHARTS -->
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div><div class="card-title">CPU &amp; 메모리 실시간 추이 (%)</div><div class="card-subtitle">실제 /proc/stat · /proc/meminfo</div></div>
+          <div class="legend">
+            <span class="legend-item" data-series="cpu"><span class="legend-dot" style="background:#38bdf8;"></span>CPU</span>
+            <span class="legend-item" data-series="iowait"><span class="legend-dot" style="background:#f59e0b;"></span>IOWait</span>
+            <span class="legend-item" data-series="mem"><span class="legend-dot" style="background:#a78bfa;"></span>Memory</span>
+          </div>
+        </div>
+        <div class="chart-wrap"><canvas id="cpuMemChart" class="chart-canvas"></canvas></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div><div class="card-title">네트워크 (Mbps) &amp; 디스크 I/O (MB/s)</div><div class="card-subtitle">실제 /proc/net/dev · /proc/diskstats</div></div>
+          <div class="legend">
+            <span class="legend-item" data-series="rx"><span class="legend-dot" style="background:#22c55e;"></span>Net RX</span>
+            <span class="legend-item" data-series="tx"><span class="legend-dot" style="background:#38bdf8;"></span>Net TX</span>
+            <span class="legend-item" data-series="disk"><span class="legend-dot" style="background:#06b6d4;"></span>Disk R+W</span>
+          </div>
+        </div>
+        <div class="chart-wrap"><canvas id="ioNetChart" class="chart-canvas"></canvas></div>
+      </div>
+    </section>
+
+    <!-- CORES / STORAGE / NETWORK -->
+    <section class="grid-3">
+      <div class="card">
+        <div class="card-header"><span class="card-title">CPU 코어별 부하 현황</span><span class="card-subtitle" id="coreSummary">-</span></div>
+        <div id="coresGrid" class="cores-grid"></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">스토리지 마운트 &amp; 파티션</span><span class="card-subtitle">df -h / inode</span></div>
+        <div id="mountList" class="mount-list"></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">네트워크 인터페이스 &amp; 리스닝 포트</span><span class="card-subtitle">ip addr / ss -tulnp</span></div>
+        <table class="nic-table">
+          <thead><tr><th>NIC</th><th>IP</th><th>상태</th><th>RX / TX</th></tr></thead>
+          <tbody id="nicTableBody"></tbody>
+        </table>
+        <div style="margin-top:6px;">
+          <div class="card-subtitle" style="margin-bottom:5px;">리스닝 포트</div>
+          <div id="portChips" class="port-chips"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- OPERATIONS -->
+    <section class="card">
+      <div class="tabs-bar">
+        <div class="tab-buttons" id="opsTabs">
+          <button class="tab-btn active" data-tab="processes">프로세스 모니터 (top)</button>
+          <button class="tab-btn" data-tab="services">Systemd 서비스</button>
+          <button class="tab-btn" data-tab="logs">시스템 로그 (journalctl)</button>
+          <button class="tab-btn" data-tab="terminal">진단 명령 콘솔</button>
+        </div>
+        <div id="opsToolbar"></div>
+      </div>
+
+      <div id="tab-processes" class="tab-panel active">
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead><tr><th>PID</th><th>USER</th><th>CPU%</th><th>MEM%</th><th>RSS</th><th>STATE</th><th>COMMAND</th></tr></thead>
+            <tbody id="processesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="tab-services" class="tab-panel">
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead><tr><th>서비스 (Unit)</th><th>상태</th><th>상세</th><th>설명</th><th style="text-align:right;">제어</th></tr></thead>
+            <tbody id="servicesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="tab-logs" class="tab-panel">
+        <div id="logBox" class="log-box"></div>
+      </div>
+
+      <div id="tab-terminal" class="tab-panel">
+        <div class="quick-cmds">
+          <button class="btn btn-sm" data-cmd="uptime">uptime</button>
+          <button class="btn btn-sm" data-cmd="free -h">free -h</button>
+          <button class="btn btn-sm" data-cmd="df -h">df -h</button>
+          <button class="btn btn-sm" data-cmd="ip -br a">ip -br a</button>
+          <button class="btn btn-sm" data-cmd="ss -tulpn">ss -tulpn</button>
+          <button class="btn btn-sm" data-cmd="uname -a">uname -a</button>
+          <button class="btn btn-sm" data-cmd="systemctl --failed">systemctl --failed</button>
+          <button class="btn btn-sm" data-cmd="help">help</button>
+        </div>
+        <div class="terminal-box">
+          <div id="terminalOutput" class="terminal-output">리눅스 서버 실시간 진단 콘솔 준비 완료. 위 버튼을 누르거나 명령어를 입력하세요.\n</div>
+          <div class="terminal-input-row">
+            <span class="terminal-prompt" id="termPrompt">noc@linux:~$</span>
+            <input id="terminalInput" class="terminal-input" type="text" placeholder="uptime, free -h, df -h, ss -tulpn, help..." autocomplete="off" />
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toastWrap" class="toast-wrap"></div>
+
+  <script>
+    const token = new URLSearchParams(location.search).get("token") || "";
+    const headers = token ? { "X-NOC-Token": token } : {};
+    let isLive = true;
+    let activeTab = "processes";
+    let allowControl = false;
+    let procSearch = "";
+    const MAX_POINTS = 40;
+    const history = { cpu: [], iowait: [], mem: [], rx: [], tx: [], disk: [], load: [] };
+    const visibleSeries = { cpu: true, iowait: true, mem: true, rx: true, tx: true, disk: true };
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+    function thresholdColor(pct) {
+      if (pct >= 85) return "var(--red)";
+      if (pct >= 65) return "var(--amber)";
+      return "var(--green)";
+    }
+
+    function showToast(msg, type = "info") {
+      const wrap = document.getElementById("toastWrap");
+      const el = document.createElement("div");
+      el.className = `toast ${type}`;
+      el.textContent = msg;
+      wrap.appendChild(el);
+      setTimeout(() => el.remove(), 2800);
+    }
+
+    async function apiGet(url) {
+      const res = await fetch(url, { headers });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    }
+
+    async function apiPost(url, body) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+      return { ok: res.ok, data: await res.json() };
+    }
+
+    function pushHist(k, v) {
+      history[k].push(v);
+      if (history[k].length > MAX_POINTS) history[k].shift();
+    }
+
+    function drawSparkline(svgId, values, color, maxVal) {
+      const svg = document.getElementById(svgId);
+      if (values.length < 2) return;
+      const w = 180, h = 28, step = w / (values.length - 1);
+      const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(h - clamp(v / maxVal, 0, 1) * (h - 4) - 2).toFixed(1)}`).join(" ");
+      svg.innerHTML = `<polygon points="0,${h} ${pts} ${w},${h}" fill="${color}" fill-opacity="0.12"/><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6"/>`;
+    }
+
+    function drawMultiChart(canvasId, seriesList, maxY, unit) {
+      const canvas = document.getElementById(canvasId);
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.save(); ctx.scale(dpr, dpr);
+      const W = rect.width, H = rect.height;
+      ctx.clearRect(0, 0, W, H);
+      const padL = 38, padR = 10, padT = 10, padB = 20, plotW = W - padL - padR, plotH = H - padT - padB;
+      ctx.strokeStyle = "rgba(51,65,85,0.45)"; ctx.font = "10px monospace"; ctx.fillStyle = "#64748b"; ctx.textAlign = "right";
+      for (let g = 0; g <= 4; g++) {
+        const y = padT + (plotH * g) / 4;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+        ctx.fillText(`${Math.round(maxY * (1 - g / 4))}${unit}`, padL - 5, y + 3);
+      }
+      seriesList.forEach(s => {
+        if (!visibleSeries[s.key] || s.data.length < 2) return;
+        const step = plotW / (MAX_POINTS - 1);
+        const offset = MAX_POINTS - s.data.length;
+        ctx.beginPath();
+        s.data.forEach((v, i) => {
+          const x = padL + (i + offset) * step;
+          const y = padT + plotH - clamp(v / maxY, 0, 1) * plotH;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.stroke();
+        if (s.fill) {
+          ctx.lineTo(padL + plotW, padT + plotH);
+          ctx.lineTo(padL + offset * step, padT + plotH);
+          ctx.closePath(); ctx.fillStyle = s.fill; ctx.fill();
+        }
+      });
+      ctx.restore();
+    }
+
+    async function fetchMetrics() {
+      try {
+        const d = await apiGet("/api/metrics");
+        const pill = document.getElementById("connStatus");
+        pill.className = "status-pill online";
+        pill.innerHTML = `<span class="pulse-dot"></span>ONLINE`;
+
+        document.getElementById("hostTitle").textContent = `${d.host.hostname} — 실시간 관제 콘솔`;
+        document.getElementById("metaIp").textContent = d.host.ip;
+        document.getElementById("metaOs").textContent = d.host.os;
+        document.getElementById("metaKernel").textContent = d.host.kernel;
+        document.getElementById("metaUptime").textContent = d.host.uptime;
+        document.getElementById("metaLoad").textContent = `${d.load.m1.toFixed(2)} / ${d.load.m5.toFixed(2)} / ${d.load.m15.toFixed(2)}`;
+        document.getElementById("termPrompt").textContent = `noc@${d.host.hostname}:~$`;
+
+        // Alerts
+        const strip = document.getElementById("alertStrip");
+        if (d.alerts && d.alerts.length) {
+          strip.classList.remove("hidden");
+          const a = d.alerts[0];
+          const b = document.getElementById("alertBadge");
+          b.textContent = a.level;
+          b.className = `alert-badge ${a.level === "CRIT" ? "crit" : ""}`;
+          document.getElementById("alertText").textContent = a.text;
+        } else {
+          strip.classList.add("hidden");
+        }
+
+        // KPIs
+        document.getElementById("kpiCpuVal").textContent = d.cpu.pct.toFixed(1);
+        document.getElementById("kpiCpuSpec").textContent = `${d.host.cores} vCPU` + (d.cpu.temp ? ` · ${d.cpu.temp}°C` : "");
+        document.getElementById("kpiCpuBreakdown").textContent = `usr ${d.cpu.usr}% · sys ${d.cpu.sys}% · io ${d.cpu.iowait}%`;
+        document.getElementById("kpiCpuBar").style.width = `${d.cpu.pct}%`;
+        document.getElementById("kpiCpuBar").style.background = thresholdColor(d.cpu.pct);
+        const cs = document.getElementById("kpiCpuState");
+        cs.textContent = d.cpu.pct > 80 ? "고부하" : d.cpu.pct > 60 ? "주의" : "정상";
+        cs.className = `kpi-delta ${d.cpu.pct > 80 ? "text-red" : d.cpu.pct > 60 ? "text-amber" : "text-green"}`;
+
+        document.getElementById("kpiMemVal").textContent = d.mem.pct.toFixed(1);
+        document.getElementById("kpiMemTotal").textContent = `${d.mem.total_gb} GiB`;
+        document.getElementById("kpiMemUsed").textContent = `${d.mem.used_gb} GiB`;
+        document.getElementById("kpiMemBreakdown").textContent = `Cache ${d.mem.cached_gb}G · Swap ${d.mem.swap_pct}%`;
+        document.getElementById("kpiMemBar").style.width = `${d.mem.pct}%`;
+
+        document.getElementById("kpiDiskVal").textContent = d.disk.total_mbs.toFixed(1);
+        document.getElementById("kpiDiskIops").textContent = `${d.disk.iops} IOPS`;
+        document.getElementById("kpiDiskRW").textContent = `R ${d.disk.read_mbs} · W ${d.disk.write_mbs} MB/s`;
+        document.getElementById("kpiDiskBar").style.width = `${clamp(d.disk.total_mbs / 3, 2, 100)}%`;
+
+        document.getElementById("kpiNetVal").textContent = d.net.total_mbps.toFixed(2);
+        document.getElementById("kpiNetTcp").textContent = `${d.net.tcp_connections} TCP`;
+        document.getElementById("kpiNetRxTx").textContent = `RX ${d.net.rx_mbps} · TX ${d.net.tx_mbps} Mbps`;
+        document.getElementById("kpiNetBar").style.width = `${clamp(d.net.total_mbps / 5, 2, 100)}%`;
+
+        document.getElementById("kpiLoadVal").textContent = d.load.m1.toFixed(2);
+        document.getElementById("kpiTasksCount").textContent = `${d.tasks.total} tasks`;
+        document.getElementById("kpiTasksDetail").textContent = `Running ${d.tasks.running}`;
+        document.getElementById("kpiLoadBar").style.width = `${clamp((d.load.m1 / d.host.cores) * 100, 3, 100)}%`;
+
+        document.getElementById("kpiSshVal").textContent = d.security.ssh_sessions;
+        document.getElementById("kpiFwStatus").textContent = d.security.firewall;
+        document.getElementById("clockTime").textContent = d.timestamp;
+
+        // History & charts
+        pushHist("cpu", d.cpu.pct);
+        pushHist("iowait", d.cpu.iowait);
+        pushHist("mem", d.mem.pct);
+        pushHist("rx", d.net.rx_mbps);
+        pushHist("tx", d.net.tx_mbps);
+        pushHist("disk", d.disk.total_mbs);
+        pushHist("load", d.load.m1);
+
+        drawSparkline("sparkCpu", history.cpu, "#38bdf8", 100);
+        drawSparkline("sparkMem", history.mem, "#a78bfa", 100);
+        drawSparkline("sparkDisk", history.disk, "#06b6d4", Math.max(50, ...history.disk));
+        drawSparkline("sparkNet", history.rx.map((r, i) => r + history.tx[i]), "#22c55e", Math.max(20, ...history.rx.map((r, i) => r + history.tx[i])));
+        drawSparkline("sparkLoad", history.load, "#f59e0b", Math.max(4, d.host.cores));
+
+        drawMultiChart("cpuMemChart", [
+          { key: "cpu", data: history.cpu, color: "#38bdf8", fill: "rgba(56,189,248,0.12)" },
+          { key: "mem", data: history.mem, color: "#a78bfa", fill: "rgba(167,139,250,0.08)" },
+          { key: "iowait", data: history.iowait, color: "#f59e0b", fill: null },
+        ], 100, "%");
+
+        const maxIO = Math.max(20, ...history.rx, ...history.tx, ...history.disk) * 1.2;
+        drawMultiChart("ioNetChart", [
+          { key: "rx", data: history.rx, color: "#22c55e", fill: "rgba(34,197,94,0.10)" },
+          { key: "tx", data: history.tx, color: "#38bdf8", fill: null },
+          { key: "disk", data: history.disk, color: "#06b6d4", fill: null },
+        ], Math.ceil(maxIO / 10) * 10, "");
+
+        // Cores
+        document.getElementById("coreSummary").textContent = `${d.host.cores} Cores · Avg ${d.cpu.pct}%`;
+        document.getElementById("coresGrid").innerHTML = d.cpu.per_core.map(c => {
+          const col = thresholdColor(c.pct);
+          return `<div class="core-tile"><div class="core-head"><span>${c.core}</span><span style="color:${col};font-weight:700;">${c.pct}%</span></div><div class="progress-bar"><div class="progress-fill" style="width:${c.pct}%;background:${col};"></div></div></div>`;
+        }).join("");
+
+        // Mounts
+        document.getElementById("mountList").innerHTML = d.mounts.map(m => {
+          const col = thresholdColor(m.pct);
+          return `<div class="mount-item"><div class="mount-top"><span><strong>${m.path}</strong> <span style="color:var(--text-3);">${m.fs}</span></span><span style="color:${col};font-weight:700;">${m.pct}%</span></div><div class="progress-bar"><div class="progress-fill" style="width:${m.pct}%;background:${col};"></div></div><div class="mount-meta"><span>${m.used_gb}GB / ${m.total_gb}GB</span><span>Inode ${m.inode}%</span></div></div>`;
+        }).join("");
+
+        // NICs & Ports
+        document.getElementById("nicTableBody").innerHTML = d.net.nics.map(n =>
+          `<tr><td style="color:var(--accent);font-weight:600;">${n.name}</td><td>${n.ip}</td><td class="${n.state === 'UP' ? 'text-green' : 'text-amber'}">${n.state}</td><td>${n.rx} / ${n.tx}</td></tr>`
+        ).join("");
+        document.getElementById("portChips").innerHTML = d.net.ports.length
+          ? d.net.ports.map(p => `<span class="port-chip"><strong>:${p.port}</strong>/${p.proto} ${p.svc}</span>`).join("")
+          : `<span class="card-subtitle">열린 포트 없음</span>`;
+      } catch (err) {
+        const pill = document.getElementById("connStatus");
+        pill.className = "status-pill crit";
+        pill.innerHTML = `<span class="pulse-dot"></span>OFFLINE`;
+      }
+    }
+
+    async function fetchTabData() {
+      if (activeTab === "processes") {
+        const d = await apiGet("/api/processes");
+        const rows = d.processes.filter(p => !procSearch || p.cmd.toLowerCase().includes(procSearch) || p.user.toLowerCase().includes(procSearch) || String(p.pid).includes(procSearch));
+        document.getElementById("processesBody").innerHTML = rows.map(p =>
+          `<tr><td style="color:var(--accent);">${p.pid}</td><td>${p.user}</td><td style="font-weight:700;color:${p.cpu > 20 ? 'var(--amber)' : 'var(--text-0)'};">${p.cpu.toFixed(1)}%</td><td>${p.mem.toFixed(1)}%</td><td>${p.rss}</td><td>${p.state}</td><td style="max-width:480px;overflow:hidden;text-overflow:ellipsis;" title="${p.cmd}">${p.cmd}</td></tr>`
+        ).join("");
+      } else if (activeTab === "services") {
+        const d = await apiGet("/api/services");
+        if (!d.available) {
+          document.getElementById("servicesBody").innerHTML = `<tr><td colspan="5" style="color:var(--text-2);padding:16px;">${d.reason}</td></tr>`;
+          return;
+        }
+        document.getElementById("servicesBody").innerHTML = d.services.map(s => {
+          const cls = s.status === "active" ? "svc-active" : s.status === "failed" ? "svc-failed" : "svc-inactive";
+          return `<tr><td style="color:var(--text-0);font-weight:600;">${s.name}</td><td><span class="svc-badge ${cls}">${s.status}</span></td><td>${s.sub}</td><td style="color:var(--text-2);font-family:var(--sans);">${s.desc}</td><td style="text-align:right;">${allowControl ? `<button class="btn btn-sm" onclick="svcAction('${s.name}','restart')">재시작</button>` : `<span class="card-subtitle">읽기 전용</span>`}</td></tr>`;
+        }).join("");
+      } else if (activeTab === "logs") {
+        const d = await apiGet("/api/logs?lines=80");
+        const box = document.getElementById("logBox");
+        box.innerHTML = d.logs.map(l =>
+          `<div class="log-line"><span class="log-ts">${l.ts}</span><span class="log-lvl lvl-${l.lvl}">${l.lvl}</span><span class="log-unit">${l.unit}</span><span>${l.msg}</span></div>`
+        ).join("");
+        box.scrollTop = box.scrollHeight;
+      }
+    }
+
+    window.svcAction = async function(unit, action) {
+      const { ok, data } = await apiPost("/api/services/action", { unit, action });
+      showToast(ok ? data.message : (data.error || "요청 실패"), ok ? "success" : "warn");
+      fetchTabData();
+    };
+
+    async function runDiag(cmd) {
+      const out = document.getElementById("terminalOutput");
+      const prompt = document.getElementById("termPrompt").textContent;
+      const { data } = await apiPost("/api/diag", { cmd });
+      out.textContent += `\n${prompt} ${cmd}\n${data.output}\n`;
+      out.scrollTop = out.scrollHeight;
+    }
+
+    function renderToolbar() {
+      const bar = document.getElementById("opsToolbar");
+      if (activeTab === "processes") {
+        bar.innerHTML = `<input id="procSearch" class="input" placeholder="PID / 사용자 / 명령어 검색..." value="${procSearch}" />`;
+        document.getElementById("procSearch").addEventListener("input", e => { procSearch = e.target.value.trim().toLowerCase(); fetchTabData(); });
+      } else {
+        bar.innerHTML = "";
+      }
+    }
+
+    function switchTab(tab) {
+      activeTab = tab;
+      document.querySelectorAll("#opsTabs .tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === `tab-${tab}`));
+      renderToolbar();
+      fetchTabData();
+    }
+
+    document.getElementById("opsTabs").addEventListener("click", e => { const b = e.target.closest(".tab-btn"); if (b) switchTab(b.dataset.tab); });
+    document.getElementById("liveToggleBtn").addEventListener("click", () => {
+      isLive = !isLive;
+      const btn = document.getElementById("liveToggleBtn");
+      btn.classList.toggle("paused", !isLive);
+      btn.innerHTML = isLive ? `<span class="pulse-dot"></span> LIVE 2s` : `❚❚ PAUSED`;
+    });
+    document.getElementById("refreshNowBtn").addEventListener("click", () => { fetchMetrics(); fetchTabData(); showToast("갱신 완료", "success"); });
+    document.getElementById("openTermBtn").addEventListener("click", () => { switchTab("terminal"); document.getElementById("terminalInput").focus(); });
+    document.querySelectorAll(".legend-item").forEach(i => i.addEventListener("click", () => {
+      visibleSeries[i.dataset.series] = !visibleSeries[i.dataset.series];
+      i.classList.toggle("muted", !visibleSeries[i.dataset.series]);
+    }));
+    document.querySelectorAll(".quick-cmds button").forEach(b => b.addEventListener("click", () => runDiag(b.dataset.cmd)));
+    document.getElementById("terminalInput").addEventListener("keydown", e => {
+      if (e.key === "Enter" && e.target.value.trim()) { runDiag(e.target.value.trim()); e.target.value = ""; }
+    });
+
+    (async () => {
+      try {
+        const cfg = await apiGet("/api/config");
+        allowControl = cfg.allow_control;
+        document.getElementById("modeBadge").textContent = allowControl ? "제어 가능 모드" : "읽기 전용 (안전 모드)";
+      } catch {}
+      renderToolbar();
+      await fetchMetrics();
+      await fetchTabData();
+      setInterval(() => { if (isLive) { fetchMetrics(); if (activeTab !== "terminal") fetchTabData(); } }, 2000);
+    })();
+  </script>
+</body>
+</html>
