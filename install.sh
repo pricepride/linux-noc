@@ -31,10 +31,11 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now linux-noc.service
 
 IP_ADDR="$(hostname -I | awk '{print $1}')"
+IP_ADDR="${IP_ADDR:-192.168.1.67}"
 echo "[3/3] 설치 완료!"
 echo "=========================================================="
 echo " PC 웹브라우저에서 아래 주소로 접속하세요:"
-echo "   http://${IP_ADDR}:${PORT}"
+echo "   http://${IP_ADDR}:${PORT}/"
 echo ""
 echo " 방화벽(UFW)을 사용 중이라면 포트를 열어주세요:"
 echo "   sudo ufw allow ${PORT}/tcp"
